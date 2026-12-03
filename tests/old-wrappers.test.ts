@@ -285,6 +285,29 @@ test("a busy Host whose probes take longer than a wrapper read, but not the whol
   ).toMatchObject([{ services: ["web"] }]);
 });
 
+test("a second look that never ends is given up well before rig stops waiting for the reply", async () => {
+  const steady = observations();
+  let looks = 0;
+  const started = performance.now();
+  expect(
+    await oldWrappers({
+      store: {
+        read: async () => ({ targets: [target("shop", "stable", ["web"])] }),
+      } as never,
+      observations: {
+        ...steady,
+        process: async (...asked) =>
+          ++looks === 1
+            ? await steady.process(...asked)
+            : await new Promise(() => {}),
+      },
+      observationBudgetMs: 2000,
+      observationDeadline: timerObservationDeadline,
+    }),
+  ).toEqual([]);
+  expect(performance.now() - started).toBeLessThan(1800);
+});
+
 /** Lists a Target's one Service, acting in `during` while its wrapper is being read. */
 async function listedAfter(
   during: (world: {

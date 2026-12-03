@@ -14,9 +14,11 @@ interface Service {
   readonly target: TargetRecord;
   readonly component: ManagedComponent;
 }
-/** The most a reply waits for wrappers' revisions, small files in rigd's own directory: advice never uses up the time a read
- * has. Processes, which a busy Host is slow to show, have the whole observation budget at each look. */
+/** The most a reply waits for wrappers' revisions: advice never uses up the time a read has. */
 const WRAPPER_READ_MS = 500;
+/** The most it waits to see that their Services still run: long enough for a busy Host's probes, and short enough that all
+ * the looks together leave rig's reply deadline room. */
+const SECOND_LOOK_MS = 1000;
 
 /** What `read` answers for each item within `budgetMs`; undefined for one that failed or did not answer in time. */
 async function answers<T, R>(
@@ -116,7 +118,12 @@ export async function oldWrappers(
       );
       return before ? [{ ...service, observed: before.observed }] : [];
     });
-    const again = await answers(still, process, deps.observationBudgetMs, deps);
+    const again = await answers(
+      still,
+      process,
+      Math.min(deps.observationBudgetMs, SECOND_LOOK_MS),
+      deps,
+    );
     const listed = still.filter(
       ({ observed }, index) =>
         again[index]?.state === "running" &&

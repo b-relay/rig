@@ -5,17 +5,17 @@ import type { TargetRecord } from "../domain/runtime";
 import { boundedObservations } from "./bounded-observations";
 import type { RuntimeDependencies } from "./contracts";
 import type { DoctorReport } from "./doctor";
-import type { OperationQueries } from "./operation-coordinator";
+import type { OperationCoordinator } from "./operation-coordinator";
 import type { TargetReport } from "./status";
 
 type Deps = Pick<
   RuntimeDependencies,
   "observations" | "observationBudgetMs" | "observationDeadline"
 >;
-/** `building`: whether an up, restart or deploy holds or waits for a Target. */
+/** `targetBusy`: whether an Operation that may start or stop a Service holds or waits for a Target. */
 type ListDeps = Deps &
   Pick<RuntimeDependencies, "store"> &
-  Pick<OperationQueries, "building">;
+  Pick<OperationCoordinator, "targetBusy">;
 interface Service {
   readonly target: TargetRecord;
   readonly component: ManagedComponent;
@@ -112,15 +112,15 @@ export async function withOldWrapperList(
     ? {
         ...report,
         oldWrappers: listed
-          .filter(({ target }) => !deps.building(target))
+          .filter(({ target }) => !deps.targetBusy(target))
           .map(({ entry }) => entry),
       }
     : report;
 }
 /** The running Services on the Host whose capture wrapper runs older code than this rigd's, by Project and Target. Job runs
- * use wrappers too, but end by themselves, so they are left out. So is a Target that an up, restart or deploy holds or waits
- * for, or whose restart rigd refuses now, with a deploy unresolved or a destruction unfinished: that goes first, and its own
- * check or warning says how. A stopped Service leaves its status file behind, so what is found old is looked at again, and
+ * use wrappers too, but end by themselves, so they are left out. So is a Target not meant to run, one that an Operation may
+ * be starting or stopping, or one whose restart rigd refuses now, with a deploy unresolved or a destruction unfinished: that
+ * goes first, and its own check or warning says how. A stopped Service leaves its status file behind, so what is found old is looked at again, and
  * state is read last: one that changed, or cannot be seen still running, is left out too. Reads only. Never rejects:
  * undefined when runtime state cannot be read, or the whole list takes too long. */
 export async function oldWrappers(
@@ -141,9 +141,10 @@ async function listOldWrappers(deps: ListDeps): Promise<Listed[]> {
   const restartable = (targets: readonly TargetRecord[]) =>
     targets.filter(
       (target) =>
+        target.desired === "running" &&
         !target.recovery &&
         !target.destructionPending &&
-        !deps.building(target),
+        !deps.targetBusy(target),
     );
   const first = managedServices(restartable((await store.read()).targets));
   if (!observations.oldWrapper) return [];

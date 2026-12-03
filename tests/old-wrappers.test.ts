@@ -68,7 +68,7 @@ const observations = (
 const idle = () => false;
 const read = (targets: TargetRecord[], effects = observations()) =>
   oldWrappers({
-    building: idle,
+    targetBusy: idle,
     store: { read: async () => ({ targets }) } as never,
     observations: effects,
     observationBudgetMs: 2000,
@@ -122,7 +122,7 @@ test("only a Service seen running is listed, of a Target rigd would restart, and
   ).toEqual([]);
   expect(
     await oldWrappers({
-      building: idle,
+      targetBusy: idle,
       store: {
         read: async () => {
           throw new Error("unreadable");
@@ -259,7 +259,7 @@ test("one stuck or failing wrapper read holds up neither the list nor the other 
   } as ObservationEffects;
   const listed = await Promise.race([
     oldWrappers({
-      building: idle,
+      targetBusy: idle,
       store: {
         read: async () => ({
           targets: [target("shop", "stable", ["stuck", "web", "fails"])],
@@ -278,7 +278,7 @@ test("a busy Host whose probes take longer than a wrapper read, but not the whol
   const slow = observations();
   expect(
     await oldWrappers({
-      building: idle,
+      targetBusy: idle,
       store: {
         read: async () => ({ targets: [target("shop", "stable", ["web"])] }),
       } as never,
@@ -301,7 +301,7 @@ test("a second look that never ends is given up well before rig stops waiting fo
   const started = performance.now();
   expect(
     await oldWrappers({
-      building: idle,
+      targetBusy: idle,
       store: {
         read: async () => ({ targets: [target("shop", "stable", ["web"])] }),
       } as never,
@@ -337,7 +337,7 @@ async function listedAfter(
   };
   let looks = 0;
   return await oldWrappers({
-    building: () => world.building,
+    targetBusy: () => world.building,
     store: {
       read: async () => {
         if (world.unreadable) throw new Error("unreadable");
@@ -425,7 +425,7 @@ test("a deploy that begins after the list was read, while doctor still works, ke
   let reads = 0;
   const reply = withOldWrapperList(
     {
-      building: () => deploying,
+      targetBusy: () => deploying,
       store: {
         read: async () => {
           reads++;
@@ -448,11 +448,68 @@ test("a deploy that begins after the list was read, while doctor still works, ke
   expect(await reply).toEqual({ ok: true, checks: [], oldWrappers: [] });
 });
 
+test("a Target being stopped is not told to restart, in doctor or status", async () => {
+  expect(
+    await read([target("shop", "stable", ["web"], { desired: "stopped" })]),
+  ).toEqual([]);
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const w = await runtimeWorld({
+    name: "old-wrappers-down",
+    config: parseProjectConfig({
+      name: "demo",
+      services: { web: { command: "serve" } },
+      targets: { working: true },
+    }),
+    supervisor: () => {
+      const starting = startingSupervisor();
+      return {
+        ...starting,
+        oldWrapper: async () => true,
+        async stop(key, request) {
+          entered.resolve();
+          await finish.promise;
+          return await starting.stop(key, request);
+        },
+      };
+    },
+    startsAt: "2026-12-02T08:00:00.000Z",
+    readinessDeadlineMs: 300,
+  });
+  try {
+    const runtime = w.open();
+    const command = (action: "up" | "down" | "status") =>
+      runtime.command({ action, project: "demo", target: "working" });
+    const listed = async () =>
+      ((await runtime.command({ action: "doctor" })) as DoctorReport)
+        .oldWrappers;
+    const components = async () =>
+      (
+        (await command("status")) as {
+          targets: { components: ComponentReport[] }[];
+        }
+      ).targets[0]!.components.map((c) => [c.state, c.oldWrapper]);
+    await runtime.command({ action: "init", repoPath: w.repo });
+    await command("up");
+    expect(await listed()).toMatchObject([{ services: ["web"] }]);
+    expect(await components()).toEqual([["running", true]]);
+    const down = command("down");
+    await entered.promise;
+    expect(await listed()).toEqual([]);
+    expect(await components()).toEqual([["stopping", undefined]]);
+    finish.resolve();
+    await down;
+  } finally {
+    finish.resolve();
+    await rm(w.root, { recursive: true, force: true });
+  }
+});
+
 test("a state read that never ends leaves the list out before rig stops waiting for doctor's reply", async () => {
   const deadlines: { budgetMs: number; expire: () => void }[] = [];
   let reads = 0;
   const listing = oldWrappers({
-    building: idle,
+    targetBusy: idle,
     store: {
       read: async () =>
         ++reads === 1

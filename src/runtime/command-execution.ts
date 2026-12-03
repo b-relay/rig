@@ -105,9 +105,9 @@ export function createCommandRunner(capabilities: {
     | "kill"
     | "prepareUninstall"
     | "previews"
-    | "building"
     | "projectBusy"
     | "queueReport"
+    | "targetBusy"
     | "tracking"
   >;
   restartRecords: HostRestartRecords;
@@ -186,7 +186,7 @@ export function createCommandRunner(capabilities: {
         return await forgetCommand(command, context);
       if (command.action === "doctor")
         return await withOldWrapperList(
-          { ...deps, building: coordinator.building },
+          { ...deps, targetBusy: coordinator.targetBusy },
           async () =>
             (await hostOnlyDoctor(command, deps)) ??
             ((await projectCommand(command, context)) as DoctorReport),

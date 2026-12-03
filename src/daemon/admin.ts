@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { privateDirectory } from "../providers/private-files";
 import { securePrivateRoot } from "./private-root";
 import { DaemonClient } from "./client";
+import { connectDaemon } from "./connection";
 import { daemonTokenPath, readDaemonAddress, readDaemonToken } from "./files";
 import { RigError } from "../domain/errors";
 import { RIG_BUILD } from "../domain/version";
@@ -184,11 +185,7 @@ export class DaemonAdmin {
       ],
     });
     try {
-      const { port } = (await readDaemonAddress(root))!;
-      const client = new DaemonClient({
-        port,
-        token: await readDaemonToken(root),
-      });
+      const client = await connectDaemon(root);
       const { oldWrappers } = (await client.command({
         action: "doctor",
       })) as z.infer<typeof doctorResultSchema>;

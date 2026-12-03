@@ -49,6 +49,12 @@ export interface ObservationEffects {
     component: ManagedComponent,
     signal: AbortSignal,
   ): Promise<ProcessObservation>;
+  /** Whether a Service seen running has a capture wrapper whose code is older than this rigd's (see `Supervisor`). Absent:
+   * none is taken to. */
+  oldWrapper?(
+    target: TargetRecord,
+    component: ManagedComponent,
+  ): Promise<boolean>;
   health(
     target: TargetRecord,
     component: ManagedComponent,
@@ -206,6 +212,9 @@ async function observeComponent(
   const observed = await effects.process(target, component, signal);
   if (observed.state !== "running")
     return notRunningServiceReport(target, component, base, observed);
+  const oldWrapper = effects.oldWrapper
+    ? await effects.oldWrapper(target, component)
+    : false;
   // The monitor's cached checks first; without them the Service is checked now, if it has a check at all.
   const standing: HealthStanding =
     monitoredHealth(target, component, health) ??
@@ -216,7 +225,10 @@ async function observeComponent(
             : "unhealthy",
         }
       : { state: "running" });
-  return runningServiceReport(target, component, base, observed, standing);
+  return {
+    ...runningServiceReport(target, component, base, observed, standing),
+    ...(oldWrapper ? { oldWrapper: true as const } : {}),
+  };
 }
 /** Pure: a Component's report once its observation settled; one that failed or outlived the deadline is unknown. */
 export function settledComponent(

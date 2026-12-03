@@ -88,7 +88,7 @@ export function unresolvedRecoveryReport(report: TargetReport): TargetReport {
   return {
     ...report,
     state: "unknown",
-    components: report.components.map((c) => ({
+    components: report.components.map(({ oldWrapper: _, ...c }) => ({
       ...c,
       state: "unknown",
       reason: "Deployment recovery is unresolved.",

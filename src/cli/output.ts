@@ -106,7 +106,7 @@ export function renderResult(action: string, value: unknown): string {
         `${word(report.project)} ${word(entry.target)} retired${entry.branch ? ` ${word(entry.branch)}` : ""} (${word(entry.reason)})\n`,
     )
     .join("");
-  return `${retired}${subject} ${outcome}${upgrade}${revision}${services}${path}\n${warnings}`;
+  return `${retired}${subject} ${outcome}${upgrade}${revision}${services}${path}\n${warnings}${action === "daemon-install" ? renderOldWrappers(report) : ""}`;
 }
 /** `rig backup list`: one line per backup, each job's newest first, `stable  db-backup  20261011T030000Z-17  2026-10-11 03:00:41Z  13 MB
  * schedule  run 1a2b3c4d`, then where they are. */
@@ -204,6 +204,10 @@ export function renderStatus(report: ProjectStatusReport, now: Date): string {
         !["failed", "unhealthy", "missing"].includes(component.state)
       )
         lines.push(`    ${word(component.reason)}`);
+      if (component.oldWrapper)
+        lines.push(
+          "    Old capture wrapper; rig doctor lists how to replace it.",
+        );
     }
     const jobs = Array.isArray(target.jobs) ? target.jobs : [];
     if (jobs.length) lines.push("  Jobs");
@@ -452,7 +456,7 @@ function renderDoctor(report: Record<string, unknown>): string {
   const failures = rows(report.checks).filter((check) => check.ok !== true);
   const note = word(report.note);
   if (!failures.length && report.ok === true)
-    return `${word(report.project) ? `Host and ${word(report.project)} healthy` : "Host healthy"}\nNo problems found.\n${note ? `${note}\n` : ""}`;
+    return `${word(report.project) ? `Host and ${word(report.project)} healthy` : "Host healthy"}\nNo problems found.\n${note ? `${note}\n` : ""}${renderOldWrappers(report)}`;
   const lines = ["Problems found"];
   for (const check of failures) {
     lines.push(
@@ -461,6 +465,29 @@ function renderDoctor(report: Record<string, unknown>): string {
     if (check.hint) lines.push(`    ${word(check.hint)}`);
   }
   if (note) lines.push(note);
+  return `${lines.join("\n")}\n${renderOldWrappers(report)}`;
+}
+/** The Services a report says have an old capture wrapper, by Project and Target with the command that replaces it, after
+ * a blank line; nothing when it names none. */
+function renderOldWrappers(report: Record<string, unknown>): string {
+  const targets = rows(report.oldWrappers);
+  if (!targets.length) return "";
+  const lines = [
+    "",
+    "Old capture wrappers",
+    "These Services run normally, but the wrapper that records their output still runs an older rigd's code.",
+    "Restart a Target to replace its wrappers. That restarts every Service of the Target.",
+  ];
+  let project: string | undefined;
+  for (const target of targets) {
+    if (target.project !== project) lines.push(`  ${word(target.project)}`);
+    project = word(target.project);
+    const services = Array.isArray(target.services) ? target.services : [];
+    lines.push(
+      `    ${word(target.target)}: ${services.map(word).join(", ")}`,
+      `      ${word(target.restart)}`,
+    );
+  }
   return `${lines.join("\n")}\n`;
 }
 /** Pure: a logs reply with every line longer than LONG_LINE_CHARS cut there, each such entry gaining `omitted`, the

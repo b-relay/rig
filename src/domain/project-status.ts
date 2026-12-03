@@ -133,6 +133,12 @@ const componentReportSchema = z
       .describe(
         "For a stopping Service: when SIGKILL is due (ISO 8601), once its stop_timeout has passed.",
       ),
+    oldWrapper: z
+      .literal(true)
+      .optional()
+      .describe(
+        "For a running Service: its capture wrapper (rigd capture) runs older code than this rigd's, which restarting the Target replaces. Absent for a current or newer wrapper, and when nothing readable says.",
+      ),
     reason: z.string().optional().describe("Explanation of the observation."),
     health: serviceHealthSchema
       .optional()

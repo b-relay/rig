@@ -31,7 +31,8 @@ export async function runRigdCli(
       .command(action)
       .description(
         {
-          install: "Install and verify the local daemon.",
+          install:
+            "Install and verify the local daemon. One that replaces or starts rigd ends with the Services whose capture wrapper runs old code.",
           status: "Observe installation, process, and reachability.",
           uninstall: "Uninstall after all Targets have stopped.",
         }[action],
@@ -61,7 +62,7 @@ export async function runRigdCli(
   command
     .command("upgrade")
     .description(
-      "Install the latest release of Rig, or the one named: rig, rigd and the dashboard, through that release's own install script, then restart rigd. A release already installed is installed again when rig, its dashboard or a rigd serving it is missing.",
+      "Install the latest release of Rig, or the one named: rig, rigd and the dashboard, through that release's own install script, then restart rigd. Its rigd install lists the Services whose capture wrapper runs old code. A release already installed is installed again when rig, its dashboard or a rigd serving it is missing.",
     )
     .argument(
       "[version]",

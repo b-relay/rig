@@ -19,6 +19,7 @@ import {
 import type { ProxyInstallation } from "./proxy-installation";
 import { DEFAULT_PLACES, type SystemPlaces } from "../domain/system-install";
 import { z } from "zod";
+import type { doctorResultSchema } from "./protocol";
 import {
   createAdminActivityJournal,
   type AdminActivityJournal,
@@ -127,11 +128,18 @@ export class DaemonAdmin {
   async install(operationId?: string): Promise<DaemonStatus> {
     // An unsafe root is refused before anything, Activity included, is written into it.
     await securePrivateRoot(this.options.root);
-    return this.recordAdministration("daemon-install", operationId, () =>
-      this.exclusively(async () =>
-        withToolBunWarning(await this.performInstall(), this.options.bun),
-      ),
+    const result = await this.recordAdministration(
+      "daemon-install",
+      operationId,
+      () =>
+        this.exclusively(async () =>
+          withToolBunWarning(await this.performInstall(), this.options.bun),
+        ),
     );
+    // Services kept running through an upgrade keep their wrappers, so the rigd that now serves is asked which are old.
+    return result.outcome === "installed"
+      ? await this.withOldWrappers(result)
+      : result;
   }
   async uninstall(operationId?: string): Promise<DaemonStatus> {
     return this.recordAdministration("daemon-uninstall", operationId, () =>
@@ -162,6 +170,31 @@ export class DaemonAdmin {
       `The lock at ${lockPath} is held by ${pid ? `pid ${pid}` : "another process"}, which is still running. Wait for it to finish, then run this command again.`,
       { lockPath, ...(pid ? { pid } : {}) },
     );
+  }
+  /** The result with the Services whose capture wrapper runs old code, as the serving rigd's doctor lists them. The install
+   * is over, so a list that cannot be read is a warning. */
+  private async withOldWrappers(result: DaemonStatus): Promise<DaemonStatus> {
+    const { root } = this.options;
+    try {
+      const { port } = (await readDaemonAddress(root))!;
+      const client = new DaemonClient({
+        port,
+        token: await readDaemonToken(root),
+      });
+      const { oldWrappers } = (await client.command({
+        action: "doctor",
+      })) as z.infer<typeof doctorResultSchema>;
+      return oldWrappers?.length ? { ...result, oldWrappers } : result;
+    } catch (error) {
+      const why = error instanceof RigError ? error.message : String(error);
+      return {
+        ...result,
+        warnings: [
+          ...(result.warnings ?? []),
+          `Services with an old capture wrapper could not be listed: ${why.replace(/\.$/, "")}. Run rig doctor to see them.`,
+        ],
+      };
+    }
   }
   /** The one owner of an administration's outcome: a failure is recorded by its code and rethrown, a result by its outcome,
    * and Activity that cannot be written becomes a warning on the result. */

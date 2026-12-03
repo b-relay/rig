@@ -3,6 +3,7 @@ import { z } from "zod";
 import { OPERATION_OUTCOMES } from "../domain/activity";
 import { CONTENT_MAX } from "../domain/dns-records";
 import { MAX_NAME_LENGTH, NAME_PATTERN } from "../domain/names";
+import { oldWrapperTargetSchema } from "../domain/old-wrappers";
 
 /** Only domain commands cross the local control plane, never arbitrary scripts. */
 /** The names rig checks before sending, so a bad flag is named instead of read as version skew. */
@@ -914,6 +915,12 @@ export const doctorResultSchema = z
         "The Project whose checks are included; absent when only the Host was checked.",
       ),
     note: z.string().optional().describe("Why Project checks are absent."),
+    oldWrappers: z
+      .array(oldWrapperTargetSchema)
+      .optional()
+      .describe(
+        "The Targets on the Host, of every Project, with running Services whose capture wrapper runs older code than this rigd's. Advice: it never changes ok. Absent when runtime state could not be read, or from an older rigd.",
+      ),
   })
   .passthrough();
 /** A `config` reply: the Project's validated rig.yaml and where it is. */

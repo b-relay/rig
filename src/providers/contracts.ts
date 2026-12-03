@@ -88,6 +88,10 @@ export interface Supervisor {
    * STOP_DETACHED when `detach` aborts first. */
   stop(key: string, request: StopRequest): Promise<StopResult>;
   observe(key: string, signal?: AbortSignal): Promise<ProcessObservation>;
+  /** Whether the process running under `key` was started through a wrapper whose code is older than this rigd's, so only
+   * starting it again replaces that code. Asked of a process `observe` says runs; false when nothing says which code its
+   * wrapper runs. Reads only. Absent: this supervisor runs no wrappers. */
+  oldWrapper?(key: string): Promise<boolean>;
   /** Stops every owned process; used when the Host must end with nothing running. */
   shutdown(): Promise<void>;
   /** Releases in-memory ownership and leaves processes running; recorded leases let the next daemon adopt them. */

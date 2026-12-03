@@ -168,6 +168,10 @@ export function createTargetEffects(
     observations: {
       process: (target, component, signal) =>
         supervisor(target).observe(`${target.id}:${component.name}`, signal),
+      oldWrapper: async (target, component) =>
+        (await supervisor(target).oldWrapper?.(
+          `${target.id}:${component.name}`,
+        )) ?? false,
       health: (target, component, signal) =>
         health.ongoingHealth(component, target, signal),
       artifact: (target, component) => artifacts.observe(target, component),

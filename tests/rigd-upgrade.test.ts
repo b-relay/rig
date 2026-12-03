@@ -404,10 +404,13 @@ async function scriptRelease(tag: string, rigd: (ran: string) => string) {
     await new Response(sums.stdout).text(),
   );
   const root = join(home, ".rig");
+  let output = "";
   return {
     home,
     root,
     ran,
+    /** What the install scripts printed, which rigd upgrade shows as they run. */
+    output: () => output,
     upgrade: (
       missing: UpgradeDependencies["missing"],
       request: UpgradeRequest = {},
@@ -424,16 +427,19 @@ async function scriptRelease(tag: string, rigd: (ran: string) => string) {
               : fetch(url, { redirect: "manual" }),
           installedRelease: () => installedRelease(join(root, "bin", "rigd")),
           missing,
-          install: (file, env) =>
-            Bun.spawn(["/bin/sh", file], {
+          install: async (file, env) => {
+            const script = Bun.spawn(["/bin/sh", file], {
               env: {
                 PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
                 HOME: home,
                 ...env,
               },
-              stdout: "ignore",
+              stdout: "pipe",
               stderr: "ignore",
-            }).exited,
+            });
+            output += await new Response(script.stdout).text();
+            return await script.exited;
+          },
         },
         request,
       ),
@@ -446,9 +452,15 @@ test("end to end, rigd upgrade installs a release through the real install scrip
   const f = await scriptRelease(
     tag,
     (ran) =>
-      `#!/bin/sh\necho "$@" >> '${ran}'\nif [ "$1" = status ]; then echo "Version    0.2.0+test"; fi\n`,
+      `#!/bin/sh\necho "$@" >> '${ran}'\nif [ "$1" = status ]; then echo "Version    0.2.0+test"; fi\nif [ "$1" = install ]; then echo "Old capture wrappers"; fi\n`,
   );
   const result = await f.upgrade(async () => undefined);
+  // The new release's rigd install lists old capture wrappers, so rigd upgrade shows its list and prints none of its own.
+  expect(
+    `${f.output()}${renderResult("daemon-upgrade", result)}`.match(
+      /Old capture wrappers/g,
+    ),
+  ).toHaveLength(1);
   expect(result).toEqual({ outcome: "upgraded", release: tag, named: false });
   expect((await stat(join(f.root, "bin", "rigd"))).mode & 0o777).toBe(0o755);
   expect(

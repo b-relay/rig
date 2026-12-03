@@ -4,6 +4,7 @@ import {
   type CaptureObservation,
 } from "./capture-observation";
 import type { ProcessIdentityReader } from "./process-identity";
+import { CAPTURE_REVISION } from "./capture-revision";
 import { writeCaptureStatus } from "./capture-status";
 import type { Supervisor } from "./contracts";
 import { dirname } from "node:path";
@@ -142,6 +143,7 @@ async function runUntilStopped(
     await writeCaptureStatus(root, requestPath, {
       state: "running",
       pid: applicationPid,
+      revision: CAPTURE_REVISION,
     });
     const publish = changePublisher(
       (

@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises";
+import { lstat, readFile, rm } from "node:fs/promises";
 import { z } from "zod";
 import { replacePrivateFile } from "./private-files";
 import { CAPTURE_REVISION } from "./capture-revision";
@@ -54,13 +54,14 @@ export async function writeCaptureStatus(
   );
 }
 /** Whether the wrapper that started the running process of `requestPath` runs code older than this rigd's. Its status file is
- * cleared before every start, so what it says is about that start. A file that is missing or cannot be read says nothing,
- * so the answer is no. */
+ * cleared before every start, so what it says is about that start. A path that is missing, no regular file or unreadable
+ * says nothing, so the answer is no. */
 export async function captureWrapperOld(requestPath: string): Promise<boolean> {
+  const path = `${requestPath}.status.json`;
   try {
-    const status = statusSchema.parse(
-      JSON.parse(await readFile(`${requestPath}.status.json`, "utf8")),
-    );
+    // Reading anything else, such as a FIFO, may never end.
+    if (!(await lstat(path)).isFile()) return false;
+    const status = statusSchema.parse(JSON.parse(await readFile(path, "utf8")));
     return (
       status.state === "running" && (status.revision ?? 0) < CAPTURE_REVISION
     );

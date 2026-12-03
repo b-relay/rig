@@ -11,6 +11,7 @@ import { runtimeWorld } from "./support/runtime-world";
 import { renderResult, renderStatus } from "../src/cli/output";
 import { generatedPreviewName } from "../src/domain/target-selector";
 import type { TargetRecord } from "../src/domain/runtime";
+import { timerObservationDeadline } from "../src/runtime/bounded-observations";
 import { oldWrappers, withOldWrapperMarks } from "../src/runtime/old-wrappers";
 import { unresolvedRecoveryReport } from "../src/runtime/recorded-status";
 import { observeTargets, type ObservationEffects } from "../src/runtime/status";
@@ -262,6 +263,26 @@ test("one stuck or failing wrapper read holds up neither the list nor the other 
     Bun.sleep(1000).then(() => "held up"),
   ]);
   expect(listed).toMatchObject([{ services: ["web"] }]);
+});
+
+test("a busy Host whose probes take longer than a wrapper read, but not the whole budget, still lists its old wrappers", async () => {
+  const slow = observations();
+  expect(
+    await oldWrappers({
+      store: {
+        read: async () => ({ targets: [target("shop", "stable", ["web"])] }),
+      } as never,
+      observations: {
+        ...slow,
+        process: async (...asked) => {
+          await Bun.sleep(600);
+          return await slow.process(...asked);
+        },
+      },
+      observationBudgetMs: 2000,
+      observationDeadline: timerObservationDeadline,
+    }),
+  ).toMatchObject([{ services: ["web"] }]);
 });
 
 /** Lists a Target's one Service, acting in `during` while its wrapper is being read. */

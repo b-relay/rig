@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { CAPTURE_REVISION } from "../src/providers/capture-revision";
+import { captureWrapperOld } from "../src/providers/capture-status";
 import { createChildSupervisor } from "../src/providers/child-supervisor";
 import { runCommand } from "../src/providers/command-runner";
 import {
@@ -38,7 +39,7 @@ async function wrapperFiles(): Promise<{ read: string[]; left: string[] }> {
   return { read: [...read].sort(), left: [...left].sort() };
 }
 const WRAPPER_DIGEST =
-  "08b13737cc3072f25c0a3cd806a60f9de002df1596b538525a391eeedb6f5ed6";
+  "0581cbee3f612c0dccd64b1faed136abcc47f5453de7b8c74dd32b7d979a7c0b";
 
 test("a change to the capture wrapper's code decides whether running wrappers should be replaced", async () => {
   const { read, left } = await wrapperFiles();
@@ -126,3 +127,20 @@ test("a supervisor calls a wrapper old only when its status file says an older r
   // None of it touched the process.
   expect((await supervisor.observe("web")).state).toBe("running");
 }, 20000);
+
+test("a status path that is no regular file says nothing, at once, however often it is asked", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rig-capture-fifo-"));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const request = join(root, "web.json");
+  // Reading a FIFO nobody writes to never ends.
+  expect(
+    Bun.spawnSync(["/usr/bin/mkfifo", `${request}.status.json`]).exitCode,
+  ).toBe(0);
+  const answers = await Promise.race([
+    Promise.all(Array.from({ length: 32 }, () => captureWrapperOld(request))),
+    Bun.sleep(2000).then(() => "held up"),
+  ]);
+  expect(answers).toEqual(Array(32).fill(false));
+  await writeFile(join(root, "other"), "read");
+  expect(await readFile(join(root, "other"), "utf8")).toBe("read");
+});

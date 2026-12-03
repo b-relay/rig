@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CAPTURE_REVISION } from "../src/providers/capture-revision";
 import { createChildSupervisor } from "../src/providers/child-supervisor";
 import { runCommand } from "../src/providers/command-runner";
@@ -13,34 +13,39 @@ import {
 import { createProcessTiming } from "../src/providers/process-timing";
 import * as release102 from "./support/capture-status-1.0.2";
 
-/** The code that decides what a capture wrapper does while its Service runs. General helpers (config, file writes, errors)
- * are left out: they change often, and rarely in a way a running wrapper should be replaced for. */
-const WRAPPER_FILES = [
-  "providers/captured-process.ts",
-  "providers/capture-observation.ts",
-  "providers/capture-request.ts",
-  "providers/capture-status.ts",
-  "providers/capture-stop.ts",
-  "providers/child-supervisor.ts",
-  "providers/exit-record.ts",
-  "providers/output-queue.ts",
-  "providers/process-inspection.ts",
-  "providers/process-lease.ts",
-  "providers/start-gate.ts",
-  "providers/target-log.ts",
-  "domain/log-retention.ts",
-  "domain/output-records.ts",
-  "domain/stop-budget.ts",
+const SRC = join(import.meta.dir, "../src");
+/** What the wrapper imports that the digest leaves out, with everything only these import: reading Host config, and the
+ * words of errors, change often and rarely in a way a running wrapper should be replaced for. */
+const LEFT_OUT = [
+  "config/documents.ts",
+  "domain/errors.ts",
+  "providers/capture-revision.ts",
 ];
+/** The files the wrapper runs, followed from its entrypoint through every import not left out, so a new one is in it. */
+async function wrapperFiles(): Promise<{ read: string[]; left: string[] }> {
+  const read = new Set<string>();
+  const left = new Set<string>();
+  const imports = new Bun.Transpiler({ loader: "ts" });
+  const follow = async (file: string): Promise<void> => {
+    if (LEFT_OUT.includes(file)) return void left.add(file);
+    if (read.has(file)) return;
+    read.add(file);
+    const source = await readFile(join(SRC, file), "utf8");
+    for (const { path } of imports.scanImports(source))
+      if (path.startsWith(".")) await follow(`${join(dirname(file), path)}.ts`);
+  };
+  await follow("providers/captured-process.ts");
+  return { read: [...read].sort(), left: [...left].sort() };
+}
 const WRAPPER_DIGEST =
-  "fba2589a298f3ca7e8416a348a43f20c15ddd8e4a7fc1eb21150e10991fcaa12";
+  "08b13737cc3072f25c0a3cd806a60f9de002df1596b538525a391eeedb6f5ed6";
 
 test("a change to the capture wrapper's code decides whether running wrappers should be replaced", async () => {
+  const { read, left } = await wrapperFiles();
+  expect(left).toEqual(LEFT_OUT);
   const hash = createHash("sha256");
-  for (const file of WRAPPER_FILES)
-    hash.update(
-      `${file}\n${await readFile(join(import.meta.dir, "../src", file), "utf8")}\n`,
-    );
+  for (const file of read)
+    hash.update(`${file}\n${await readFile(join(SRC, file), "utf8")}\n`);
   const digest = hash.digest("hex");
   if (digest !== WRAPPER_DIGEST)
     throw new Error(

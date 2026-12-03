@@ -212,9 +212,6 @@ async function observeComponent(
   const observed = await effects.process(target, component, signal);
   if (observed.state !== "running")
     return notRunningServiceReport(target, component, base, observed);
-  const oldWrapper = effects.oldWrapper
-    ? await effects.oldWrapper(target, component)
-    : false;
   // The monitor's cached checks first; without them the Service is checked now, if it has a check at all.
   const standing: HealthStanding =
     monitoredHealth(target, component, health) ??
@@ -225,10 +222,7 @@ async function observeComponent(
             : "unhealthy",
         }
       : { state: "running" });
-  return {
-    ...runningServiceReport(target, component, base, observed, standing),
-    ...(oldWrapper ? { oldWrapper: true as const } : {}),
-  };
+  return runningServiceReport(target, component, base, observed, standing);
 }
 /** Pure: a Component's report once its observation settled; one that failed or outlived the deadline is unknown. */
 export function settledComponent(

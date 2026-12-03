@@ -12,7 +12,11 @@ import { renderResult, renderStatus } from "../src/cli/output";
 import { generatedPreviewName } from "../src/domain/target-selector";
 import type { TargetRecord } from "../src/domain/runtime";
 import { timerObservationDeadline } from "../src/runtime/bounded-observations";
-import { oldWrappers, withOldWrapperMarks } from "../src/runtime/old-wrappers";
+import {
+  oldWrappers,
+  withOldWrapperList,
+  withOldWrapperMarks,
+} from "../src/runtime/old-wrappers";
 import { unresolvedRecoveryReport } from "../src/runtime/recorded-status";
 import { observeTargets, type ObservationEffects } from "../src/runtime/status";
 import { DEFAULT_READ_DEADLINE_MS } from "../src/daemon/client";
@@ -412,6 +416,36 @@ test("a deploy that begins as late as the second look, recorded or not yet, keep
       ];
     }, "second look"),
   ).toEqual([]);
+});
+
+test("a deploy that begins after the list was read, while doctor still works, keeps its Target out of the report", async () => {
+  let deploying = false;
+  let finish!: () => void;
+  const checks = new Promise<void>((resolve) => (finish = resolve));
+  let reads = 0;
+  const reply = withOldWrapperList(
+    {
+      building: () => deploying,
+      store: {
+        read: async () => {
+          reads++;
+          return { targets: [target("shop", "stable", ["web"])] };
+        },
+      } as never,
+      observations: observations(),
+      observationBudgetMs: 2000,
+      observationDeadline: controlledDeadline(),
+    },
+    async () => {
+      await checks;
+      return { ok: true, checks: [] };
+    },
+  );
+  while (reads < 2) await Bun.sleep(1);
+  await Bun.sleep(5);
+  deploying = true;
+  finish();
+  expect(await reply).toEqual({ ok: true, checks: [], oldWrappers: [] });
 });
 
 test("a state read that never ends leaves the list out before rig stops waiting for doctor's reply", async () => {

@@ -93,16 +93,29 @@ export async function withOldWrapperMarks(
   }));
 }
 
+/** A listed Target, with its record so it can be judged again when the list is used. */
+interface Listed {
+  readonly target: TargetRecord;
+  readonly entry: OldWrapperTarget;
+}
 /** The doctor report `doctor` makes, with the Host's old wrappers. Both begin now, so whatever time selecting a Project takes
- * is time the list has too, and the list never takes rig's whole wait for the reply. */
+ * is time the list has too, and the list never takes rig's whole wait for the reply. The list may be ready first, so a Target
+ * an Operation has taken since is dropped from it. */
 export async function withOldWrapperList(
   deps: ListDeps,
   doctor: () => Promise<DoctorReport>,
 ): Promise<DoctorReport> {
-  const reading = oldWrappers(deps);
+  const reading = readOldWrappers(deps);
   const report = await doctor();
   const listed = await reading;
-  return listed ? { ...report, oldWrappers: listed } : report;
+  return listed
+    ? {
+        ...report,
+        oldWrappers: listed
+          .filter(({ target }) => !deps.building(target))
+          .map(({ entry }) => entry),
+      }
+    : report;
 }
 /** The running Services on the Host whose capture wrapper runs older code than this rigd's, by Project and Target. Job runs
  * use wrappers too, but end by themselves, so they are left out. So is a Target that an up, restart or deploy holds or waits
@@ -113,6 +126,9 @@ export async function withOldWrapperList(
 export async function oldWrappers(
   deps: ListDeps,
 ): Promise<OldWrapperTarget[] | undefined> {
+  return (await readOldWrappers(deps))?.map(({ entry }) => entry);
+}
+async function readOldWrappers(deps: ListDeps): Promise<Listed[] | undefined> {
   const [result] = await boundedObservations(
     [() => listOldWrappers(deps)],
     LIST_MS,
@@ -120,7 +136,7 @@ export async function oldWrappers(
   );
   return result?.kind === "completed" ? result.value : undefined;
 }
-async function listOldWrappers(deps: ListDeps): Promise<OldWrapperTarget[]> {
+async function listOldWrappers(deps: ListDeps): Promise<Listed[]> {
   const { observations, store } = deps;
   const restartable = (targets: readonly TargetRecord[]) =>
     targets.filter(
@@ -157,7 +173,7 @@ async function listOldWrappers(deps: ListDeps): Promise<OldWrapperTarget[]> {
   );
   // Last, so an Operation that began during the looks is seen.
   return restartable((await store.read()).targets)
-    .flatMap((target): OldWrapperTarget[] => {
+    .flatMap((target): Listed[] => {
       const services = managedServices([target])
         .filter(({ component }) =>
           listed.some(
@@ -171,13 +187,16 @@ async function listOldWrappers(deps: ListDeps): Promise<OldWrapperTarget[]> {
       return services.length
         ? [
             {
-              project: target.plan.project,
-              target: target.name,
-              services,
-              restart: rigCommand("restart", { target }),
+              target,
+              entry: {
+                project: target.plan.project,
+                target: target.name,
+                services,
+                restart: rigCommand("restart", { target }),
+              },
             },
           ]
         : [];
     })
-    .sort((a, b) => a.project.localeCompare(b.project));
+    .sort((a, b) => a.entry.project.localeCompare(b.entry.project));
 }

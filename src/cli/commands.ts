@@ -58,7 +58,8 @@ export function createRigCommand(
       {
         list: "List registered Projects.",
         status: "Observe all Targets for one Project.",
-        doctor: "Check Host and optional Project health.",
+        doctor:
+          "Check Host and optional Project health, and list Services whose capture wrapper runs old code.",
         config: "Inspect validated Project configuration.",
       }[action],
     );

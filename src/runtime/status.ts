@@ -49,6 +49,12 @@ export interface ObservationEffects {
     component: ManagedComponent,
     signal: AbortSignal,
   ): Promise<ProcessObservation>;
+  /** Whether a Service seen running has a capture wrapper whose code is older than this rigd's (see `Supervisor`). Absent:
+   * none is taken to. */
+  oldWrapper?(
+    target: TargetRecord,
+    component: ManagedComponent,
+  ): Promise<boolean>;
   health(
     target: TargetRecord,
     component: ManagedComponent,

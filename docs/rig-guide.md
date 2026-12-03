@@ -296,7 +296,8 @@ the one named (an earlier one rolls back). It runs that release's own `install`
 script, as a first install does, after checking the script against the
 release's `SHA256SUMS`, over HTTPS only. The script checks the archive, puts
 `rig`, `rigd` and the dashboard in place, and runs `rigd install`, which swaps the
-serving daemon as above. The latest release is the one GitHub's latest-release
+serving daemon as above and ends with any Services under an old capture wrapper
+(see [Old capture wrappers](#old-capture-wrappers)). The latest release is the one GitHub's latest-release
 page names, and its script must name the same release. Like the install script,
 it leaves alone a `rig` or `rigd` that a Rig Project's Target published.
 
@@ -1534,7 +1535,9 @@ hint to redeploy. A recorded Target whose role `rig.yaml` leaves off has a
 `<target>/switch` check: while it is meant to run it fails as `target-off`,
 with a hint naming the line that turns it on (such as "Add `working: true`
 under targets in rig.yaml") and the `rig down` that stops it; once it is
-stopped the check passes. `doctor` is read-only by default. One report reads the repository config once, so the
+stopped the check passes. The report ends with any Services on the Host under an
+old capture wrapper (see [Old capture wrappers](#old-capture-wrappers)), which
+fail nothing. `doctor` is read-only by default. One report reads the repository config once, so the
 identity check and every working Target comparison see the same revision even
 while the file is being edited. A config the parser rejects, a `rig.yaml` with
 bytes that are not UTF-8 in a key or a value included (named by file and line), is
@@ -2287,6 +2290,42 @@ then run `rig up`. A process only begins once Rig has recorded it: if the
 wrapper (or `rigd`) is killed while it is starting a process, that process
 never runs, so the start fails and a retry never runs a second copy beside one
 Rig cannot see.
+
+#### Old capture wrappers
+
+A wrapper keeps the code it started with for as long as its Service runs. An
+upgrade of Rig leaves Services running, and a deploy keeps the ones it did not
+change, so a Service can run for weeks under an earlier release's wrapper. Each
+wrapper says the revision of its code when it starts. `rigd` calls it old when
+that revision is lower than its own, or when a running wrapper says none, as
+those of Rig 1.2.0 and earlier do. Most releases leave the revision as it is, so most
+upgrades make no wrapper old. A newer wrapper, left by a rollback, is not
+reported, and neither is one whose status cannot be read.
+
+An old wrapper is advice, not a failure. Its Service runs normally, and doctor's
+result and exit code stay the same:
+
+- `rig status` says so under each such Service (`oldWrapper` with `--json`).
+- `rig doctor` lists every one on the Host, whichever Project is selected, or
+  none, with the command that restarts each Target. `rig doctor --json` has the
+  list as `oldWrappers`.
+- `rigd install` ends with the same list when it started or replaced `rigd`,
+  which includes the `rigd install` that `rigd upgrade` runs.
+
+```text
+Old capture wrappers
+These Services run normally, but the wrapper that records their output still runs an older rigd's code.
+Restart a Target to replace its wrappers. That restarts every Service of the Target.
+  pantry
+    stable: web, api
+      rig restart stable --project pantry
+```
+
+Nothing is restarted for you. Job runs use wrappers too, but end by themselves,
+so they are not listed. Nor is a Target whose deploy is under way or unresolved,
+or whose Preview destroy is unfinished, since `rig restart` is refused until
+that is done. After a rollback to Rig 1.2.0 or earlier nothing is listed, because
+those releases do not check.
 
 A Service that is gone with no record anywhere (it ended while no `rigd` held
 its wrapper, or nothing could be written or read) has `exit: unknown`. Under

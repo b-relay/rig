@@ -1,6 +1,7 @@
-import { readFile, rm } from "node:fs/promises";
+import { lstat, readFile, rm } from "node:fs/promises";
 import { z } from "zod";
 import { replacePrivateFile } from "./private-files";
+import { CAPTURE_REVISION } from "./capture-revision";
 import { RigError } from "../domain/errors";
 const statusSchema = z.discriminatedUnion("state", [
   z.object({
@@ -8,6 +9,14 @@ const statusSchema = z.discriminatedUnion("state", [
       .literal("running")
       .describe("The managed app acquired a verified process."),
     pid: z.number().int().positive().describe("The app process identifier."),
+    revision: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .describe(
+        "The revision of the wrapper's code (CAPTURE_REVISION); absent from a wrapper older than revisions.",
+      ),
   }),
   z.object({
     state: z.literal("failed").describe("The app could not start."),
@@ -43,6 +52,22 @@ export async function writeCaptureStatus(
     `${requestPath}.status.json`,
     JSON.stringify(status),
   );
+}
+/** Whether the wrapper that started the running process of `requestPath` runs code older than this rigd's. Its status file is
+ * cleared before every start, so what it says is about that start. A path that is missing, no regular file or unreadable
+ * says nothing, so the answer is no. */
+export async function captureWrapperOld(requestPath: string): Promise<boolean> {
+  const path = `${requestPath}.status.json`;
+  try {
+    // Reading anything else, such as a FIFO, may never end.
+    if (!(await lstat(path)).isFile()) return false;
+    const status = statusSchema.parse(JSON.parse(await readFile(path, "utf8")));
+    return (
+      status.state === "running" && (status.revision ?? 0) < CAPTURE_REVISION
+    );
+  } catch {
+    return false;
+  }
 }
 /** How long a managed app may take to confirm startup once its wrapper exists; a supervisor's `captureStartMs` replaces it. */
 export const DEFAULT_CAPTURE_START_MS = 5000;

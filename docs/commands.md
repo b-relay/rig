@@ -239,6 +239,13 @@ status` takes no Target.
   `api  unhealthy 3/3 · HTTP 503 · restarted 1 time`. `doctor` reports an
   unhealthy Service from the same result. Becoming unhealthy, becoming
   healthy again, and each health restart are in `rig activity`.
+- `status` marks a running Service whose capture wrapper runs an older `rigd`'s
+  code, and `doctor` lists every one on the Host with the `restart` command for
+  its Target, which restarts every Service of that Target. It is advice:
+  `doctor` still passes. In JSON it is `oldWrapper` on the Service in `status`,
+  and `oldWrappers` in `doctor`: one entry per Target, with its `project`,
+  `target`, `services` and `restart` command. `oldWrappers` is empty when there
+  are none, and absent when `rigd`'s state could not be read.
 - `--destroy` is its own confirmation; there is no prompt and no `--yes`.
 - `forget` withdraws every route the Project's Targets publish before it drops
   the registration. When one cannot be withdrawn it is refused with the proxy's

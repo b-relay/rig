@@ -25,6 +25,7 @@ import {
   withRefusals,
   type RecordedEvidence,
 } from "./recorded-status";
+import { withOldWrapperMarks } from "./old-wrappers";
 import { previewName, selectTarget } from "./targets";
 import { registrationRefusals } from "./registration";
 import { targetRefusals } from "./target-refusals";
@@ -89,7 +90,7 @@ export async function projectStatus(
   const config = current.config;
   const selects = targetSelection(command);
   const selected = targets.filter(selects);
-  const { reports: observed, builds } = await observeTargetsAndBuilds(
+  const { reports: seen, builds } = await observeTargetsAndBuilds(
     selected,
     deps.observations,
     deps.observationBudgetMs,
@@ -97,6 +98,7 @@ export async function projectStatus(
     deps.healthResults,
     deps.leftoverBuild,
   );
+  const observed = await withOldWrapperMarks(selected, seen, deps);
   const clock = { timeZone: deps.timeZone ?? hostTimeZone };
   const configured = config && {
     working: configuredTarget(config, "working", clock),

@@ -4,6 +4,7 @@ import { DaemonClient } from "./client";
 import { readDaemonAddress, readDaemonOwner, readDaemonToken } from "./files";
 import { RigError } from "../domain/errors";
 import { RIG_BUILD } from "../domain/version";
+import type { OldWrapperTarget } from "../domain/old-wrappers";
 import { recordedProcess, type ProcessRecord } from "./process-identity";
 import { installationPath, readInstallationRecord } from "./installation";
 import type { DaemonHealth } from "./protocol";
@@ -20,6 +21,8 @@ export interface DaemonStatus {
   /** Where the reachable daemon serves the dashboard; absent when it runs none. */
   dashboard?: string;
   warnings?: string[];
+  /** After an install that started or replaced rigd: the Services whose capture wrapper runs older code than it. */
+  oldWrappers?: OldWrapperTarget[];
 }
 /** The reachable daemon that the records name, as its health reply describes it. */
 export interface ServingDaemon {

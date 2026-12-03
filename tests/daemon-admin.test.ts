@@ -627,7 +627,7 @@ async function daemonScript(root: string): Promise<string> {
   const hostModule = join(import.meta.dir, "../src/daemon/host.ts");
   await writeFile(
     script,
-    `import { runDaemonHost } from ${JSON.stringify(hostModule)}; await runDaemonHost({root:process.env.RIG_ROOT!,handle:async()=>({ready:true}),shutdown:async()=>{},port:0});`,
+    `import { runDaemonHost } from ${JSON.stringify(hostModule)}; await runDaemonHost({root:process.env.RIG_ROOT!,handle:async()=>({ready:true,ok:true,checks:[]}),shutdown:async()=>{},port:0});`,
   );
   return script;
 }
@@ -1170,6 +1170,10 @@ test("rigd install replaces a reachable daemon recorded by another build of the 
       outcome: "installed",
       reachable: true,
       replaced: { pid: first, version: `${RIG_VERSION}+0000000ffff0` },
+      // This rigd answers no doctor report, which fails nothing.
+      warnings: expect.arrayContaining([
+        "Services with an old capture wrapper could not be listed: rigd returned an invalid response. Run rig doctor to see them.",
+      ]),
     });
     expect(processExists(first)).toBe(false);
     expect(await recordedPid()).not.toBe(first);

@@ -1,4 +1,5 @@
 import {
+  captureWrapperOld,
   clearCaptureStatus,
   DEFAULT_CAPTURE_START_MS,
   waitForCaptureStart,
@@ -637,6 +638,9 @@ export function createChildSupervisor(
     ensureRunning: (request, control = {}) =>
       serialized(request.key, () => ensureRunning(request, control)),
     observe,
+    ...(options.captureCommand
+      ? { oldWrapper: (key: string) => captureWrapperOld(capturePath(key)) }
+      : {}),
     stop: (key, request) => serialized(key, () => stop(key, request)),
     async shutdown() {
       await quiesce();

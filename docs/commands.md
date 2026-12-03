@@ -245,7 +245,7 @@ status` takes no Target.
   `doctor` still passes. In JSON it is `oldWrapper` on the Service in `status`,
   and `oldWrappers` in `doctor`: one entry per Target, with its `project`,
   `target`, `services` and `restart` command. `oldWrappers` is empty when there
-  are none, and absent when `rigd`'s state could not be read.
+  are none, and absent when `rigd` could not read them in time.
 - `--destroy` is its own confirmation; there is no prompt and no `--yes`.
 - `forget` withdraws every route the Project's Targets publish before it drops
   the registration. When one cannot be withdrawn it is refused with the proxy's

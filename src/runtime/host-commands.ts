@@ -287,7 +287,7 @@ export async function initializationInfo(
  * no registered one. Undefined when there is a Project to check, named or found in that directory. */
 export async function hostOnlyDoctor(
   command: RuntimeCommand,
-  deps: RuntimeDependencies,
+  deps: RuntimeDependencies & Pick<OperationCoordinator, "building">,
 ): Promise<DoctorReport | undefined> {
   let state;
   try {

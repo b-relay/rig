@@ -104,6 +104,7 @@ export function createCommandRunner(capabilities: {
     | "kill"
     | "prepareUninstall"
     | "previews"
+    | "building"
     | "projectBusy"
     | "queueReport"
     | "tracking"
@@ -183,7 +184,10 @@ export function createCommandRunner(capabilities: {
       if (command.action === "forget")
         return await forgetCommand(command, context);
       if (command.action === "doctor") {
-        const report = await hostOnlyDoctor(command, deps);
+        const report = await hostOnlyDoctor(command, {
+          ...deps,
+          building: coordinator.building,
+        });
         if (report) return report;
       }
       if (command.action === "status") return await status(command);
@@ -233,6 +237,7 @@ export function createCommandRunner(capabilities: {
       return await doctor(project, targets, {
         ...deps,
         inProgress: coordinator.inProgress,
+        building: coordinator.building,
       });
     if (command.action === "backups")
       return await projectBackups(command, project, targets, state, deps);

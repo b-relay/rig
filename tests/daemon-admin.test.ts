@@ -1191,6 +1191,32 @@ test("rigd install replaces a reachable daemon recorded by another build of the 
     await rm(root, { recursive: true, force: true });
   }
 }, 20000);
+test("rigd install succeeds and warns when the rigd it started could not read which Services have an old capture wrapper", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rig-admin-unlisted-"));
+  const script = join(root, "child.ts");
+  const hostModule = join(import.meta.dir, "../src/daemon/host.ts");
+  await writeFile(
+    script,
+    `import { runDaemonHost } from ${JSON.stringify(hostModule)}; await runDaemonHost({root:process.env.RIG_ROOT!,handle:async()=>({ok:false,checks:[]}),shutdown:async()=>{},port:0});`,
+  );
+  const admin = new DaemonAdmin({
+    root,
+    command: [process.execPath, script],
+    mode: "process",
+    userHome: root,
+  });
+  try {
+    expect(await admin.install()).toMatchObject({
+      outcome: "installed",
+      warnings: expect.arrayContaining([
+        "Services with an old capture wrapper could not be listed: rigd could not read them. Run rig doctor to see them.",
+      ]),
+    });
+  } finally {
+    await admin.uninstall().catch(() => {});
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20000);
 test("rigd install records the bun for source-file Tools, a different bun (or none) replaces the daemon so it runs with the new one, and finding none is a warning", async () => {
   const root = await mkdtemp(join(tmpdir(), "rig-admin-bun-"));
   const script = await daemonScript(root);

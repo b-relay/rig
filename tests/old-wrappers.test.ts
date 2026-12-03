@@ -15,6 +15,7 @@ import { timerObservationDeadline } from "../src/runtime/bounded-observations";
 import { oldWrappers, withOldWrapperMarks } from "../src/runtime/old-wrappers";
 import { unresolvedRecoveryReport } from "../src/runtime/recorded-status";
 import { observeTargets, type ObservationEffects } from "../src/runtime/status";
+import { DEFAULT_READ_DEADLINE_MS } from "../src/daemon/client";
 import { controlledDeadline } from "./controlled-observation-deadline";
 
 /** A recorded Target of `project` with a Service per name, and a Tool that no wrapper runs. */
@@ -60,8 +61,10 @@ const observations = (
     artifact: async () => "installed",
     health: async () => ({ ready: true }),
   }) as Partial<ObservationEffects> as ObservationEffects;
+const idle = () => false;
 const read = (targets: TargetRecord[], effects = observations()) =>
   oldWrappers({
+    building: idle,
     store: { read: async () => ({ targets }) } as never,
     observations: effects,
     observationBudgetMs: 2000,
@@ -115,6 +118,7 @@ test("only a Service seen running is listed, of a Target rigd would restart, and
   ).toEqual([]);
   expect(
     await oldWrappers({
+      building: idle,
       store: {
         read: async () => {
           throw new Error("unreadable");
@@ -251,6 +255,7 @@ test("one stuck or failing wrapper read holds up neither the list nor the other 
   } as ObservationEffects;
   const listed = await Promise.race([
     oldWrappers({
+      building: idle,
       store: {
         read: async () => ({
           targets: [target("shop", "stable", ["stuck", "web", "fails"])],
@@ -269,6 +274,7 @@ test("a busy Host whose probes take longer than a wrapper read, but not the whol
   const slow = observations();
   expect(
     await oldWrappers({
+      building: idle,
       store: {
         read: async () => ({ targets: [target("shop", "stable", ["web"])] }),
       } as never,
@@ -291,6 +297,7 @@ test("a second look that never ends is given up well before rig stops waiting fo
   const started = performance.now();
   expect(
     await oldWrappers({
+      building: idle,
       store: {
         read: async () => ({ targets: [target("shop", "stable", ["web"])] }),
       } as never,
@@ -308,20 +315,25 @@ test("a second look that never ends is given up well before rig stops waiting fo
   expect(performance.now() - started).toBeLessThan(1800);
 });
 
-/** Lists a Target's one Service, acting in `during` while its wrapper is being read. */
+/** Lists a Target's one Service, acting in `during` while its wrapper is being read, or its process looked at again. */
 async function listedAfter(
   during: (world: {
     targets: TargetRecord[];
     process: { state: string; pid?: number; incarnation?: string };
     unreadable: boolean;
+    building: boolean;
   }) => void,
+  when: "wrapper read" | "second look" = "wrapper read",
 ) {
   const world = {
     targets: [target("shop", "stable", ["web"])],
     process: { state: "running", pid: 7, incarnation: "start-1" },
     unreadable: false,
+    building: false,
   };
+  let looks = 0;
   return await oldWrappers({
+    building: () => world.building,
     store: {
       read: async () => {
         if (world.unreadable) throw new Error("unreadable");
@@ -329,9 +341,13 @@ async function listedAfter(
       },
     } as never,
     observations: {
-      process: async () => ({ ...world.process }),
+      process: async () => {
+        const observed = { ...world.process };
+        if (++looks === 2 && when === "second look") during(world);
+        return observed;
+      },
       oldWrapper: async () => {
-        during(world);
+        if (when === "wrapper read") during(world);
         return true;
       },
     } as Partial<ObservationEffects> as ObservationEffects,
@@ -381,6 +397,47 @@ test("what changed while wrappers were read is left out of the list", async () =
       world.unreadable = true;
     }),
   ).toBeUndefined();
+});
+
+test("a deploy that begins as late as the second look, recorded or not yet, keeps its Target off the list", async () => {
+  expect(
+    await listedAfter((world) => {
+      world.building = true;
+    }, "second look"),
+  ).toEqual([]);
+  expect(
+    await listedAfter((world) => {
+      world.targets = [
+        target("shop", "stable", ["web"], { recovery: {} as never }),
+      ];
+    }, "second look"),
+  ).toEqual([]);
+});
+
+test("a state read that never ends leaves the list out before rig stops waiting for doctor's reply", async () => {
+  const deadlines: { budgetMs: number; expire: () => void }[] = [];
+  let reads = 0;
+  const listing = oldWrappers({
+    building: idle,
+    store: {
+      read: async () =>
+        ++reads === 1
+          ? { targets: [target("shop", "stable", ["web"])] }
+          : await never(),
+    } as never,
+    observations: observations(),
+    observationBudgetMs: 2000,
+    observationDeadline: {
+      schedule(budgetMs, expire) {
+        deadlines.push({ budgetMs, expire });
+        return () => {};
+      },
+    },
+  });
+  while (reads < 2) await Bun.sleep(1);
+  expect(deadlines[0]!.budgetMs).toBeLessThan(DEFAULT_READ_DEADLINE_MS);
+  deadlines[0]!.expire();
+  expect(await listing).toBeUndefined();
 });
 
 test("a wrapper read that never ends changes nothing status and doctor say of the Services' health", async () => {

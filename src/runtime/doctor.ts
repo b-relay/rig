@@ -19,6 +19,7 @@ import {
   type ObservationEffects,
 } from "./status";
 import { oldWrappers } from "./old-wrappers";
+import type { OperationQueries } from "./operation-coordinator";
 import { pendingRenameAdvice } from "./rename";
 import type { ComponentReport } from "../domain/project-status";
 import type { DoctorCheck } from "../daemon/offline-doctor";
@@ -54,7 +55,7 @@ export interface DoctorReport {
   /** Why Project checks are absent, so a clean Host report is not read as a clean Project. */
   note?: string;
   /** Services anywhere on the Host whose capture wrapper runs old code: advice, which never changes `ok`. Absent when
-   * runtime state could not be read. */
+   * runtime state could not be read, or the list took too long. */
   oldWrappers?: OldWrapperTarget[];
 }
 /** Why a doctor report holds no Project checks: none is selected (`selection`, saying why), the Project's config could not be
@@ -67,7 +68,7 @@ export type ProjectSkip =
 /** Host checks and ownership evidence remain available when no Project can be checked; the report says why Project checks
  * were skipped instead of implying they passed. Only a discovery failure is a finding about the Project's config. */
 export async function hostDoctor(
-  deps: RuntimeDependencies,
+  deps: RuntimeDependencies & Pick<OperationQueries, "building">,
   skip: ProjectSkip,
 ): Promise<DoctorReport> {
   const reading = oldWrappers(deps);
@@ -98,7 +99,7 @@ export async function hostDoctor(
   return report("the Project config could not be read.");
 }
 
-/** A report's `oldWrappers`, absent when the reading found none of the state to read. */
+/** A report's `oldWrappers`, absent when the reading could not be made. */
 async function wrapperAdvice(
   reading: ReturnType<typeof oldWrappers>,
 ): Promise<Pick<DoctorReport, "oldWrappers">> {
@@ -375,7 +376,7 @@ export function previewReplacement(
 export async function doctor(
   project: ProjectRecord,
   targets: TargetRecord[],
-  deps: RuntimeDependencies & { inProgress(operationId: string): boolean },
+  deps: RuntimeDependencies & Pick<OperationQueries, "inProgress" | "building">,
 ): Promise<DoctorReport> {
   // Read beside the checks, so the observations they share a budget with do not add up.
   const reading = oldWrappers(deps);

@@ -175,6 +175,13 @@ export class DaemonAdmin {
    * is over, so a list that cannot be read is a warning. */
   private async withOldWrappers(result: DaemonStatus): Promise<DaemonStatus> {
     const { root } = this.options;
+    const unlisted = (why: string): DaemonStatus => ({
+      ...result,
+      warnings: [
+        ...(result.warnings ?? []),
+        `Services with an old capture wrapper could not be listed: ${why.replace(/\.$/, "")}. Run rig doctor to see them.`,
+      ],
+    });
     try {
       const { port } = (await readDaemonAddress(root))!;
       const client = new DaemonClient({
@@ -184,16 +191,12 @@ export class DaemonAdmin {
       const { oldWrappers } = (await client.command({
         action: "doctor",
       })) as z.infer<typeof doctorResultSchema>;
-      return oldWrappers?.length ? { ...result, oldWrappers } : result;
+      if (!oldWrappers) return unlisted("rigd could not read them");
+      return oldWrappers.length ? { ...result, oldWrappers } : result;
     } catch (error) {
-      const why = error instanceof RigError ? error.message : String(error);
-      return {
-        ...result,
-        warnings: [
-          ...(result.warnings ?? []),
-          `Services with an old capture wrapper could not be listed: ${why.replace(/\.$/, "")}. Run rig doctor to see them.`,
-        ],
-      };
+      return unlisted(
+        error instanceof RigError ? error.message : String(error),
+      );
     }
   }
   /** The one owner of an administration's outcome: a failure is recorded by its code and rethrown, a result by its outcome,

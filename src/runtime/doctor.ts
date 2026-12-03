@@ -18,8 +18,6 @@ import {
   OBSERVATION_EXPIRED,
   type ObservationEffects,
 } from "./status";
-import { oldWrappers } from "./old-wrappers";
-import type { OperationQueries } from "./operation-coordinator";
 import { pendingRenameAdvice } from "./rename";
 import type { ComponentReport } from "../domain/project-status";
 import type { DoctorCheck } from "../daemon/offline-doctor";
@@ -68,16 +66,13 @@ export type ProjectSkip =
 /** Host checks and ownership evidence remain available when no Project can be checked; the report says why Project checks
  * were skipped instead of implying they passed. Only a discovery failure is a finding about the Project's config. */
 export async function hostDoctor(
-  deps: RuntimeDependencies & Pick<OperationQueries, "building">,
+  deps: RuntimeDependencies,
   skip: ProjectSkip,
 ): Promise<DoctorReport> {
-  const reading = oldWrappers(deps);
   const checks = await inspectRuntimeHost(deps);
-  const advice = await wrapperAdvice(reading);
   const report = (why: string): DoctorReport => ({
     ok: checks.every((check) => check.ok),
     checks,
-    ...advice,
     note: `Project checks were skipped: ${why}`,
   });
   if (skip.stage === "selection") return report(skip.why);
@@ -97,14 +92,6 @@ export async function hostDoctor(
     hint: known ? failure.hint : "Inspect the Project directory.",
   });
   return report("the Project config could not be read.");
-}
-
-/** A report's `oldWrappers`, absent when the reading could not be made. */
-async function wrapperAdvice(
-  reading: ReturnType<typeof oldWrappers>,
-): Promise<Pick<DoctorReport, "oldWrappers">> {
-  const targets = await reading;
-  return targets ? { oldWrappers: targets } : {};
 }
 
 async function inspectRuntimeHost(
@@ -376,10 +363,8 @@ export function previewReplacement(
 export async function doctor(
   project: ProjectRecord,
   targets: TargetRecord[],
-  deps: RuntimeDependencies & Pick<OperationQueries, "inProgress" | "building">,
+  deps: RuntimeDependencies & { inProgress(operationId: string): boolean },
 ): Promise<DoctorReport> {
-  // Read beside the checks, so the observations they share a budget with do not add up.
-  const reading = oldWrappers(deps);
   const checks = await inspectRuntimeHost(deps);
   // One acquisition serves identity and every Working copy comparison, so a concurrent edit cannot split one report across revisions.
   const repository = await acquireDocument(
@@ -497,7 +482,6 @@ export async function doctor(
   return {
     ok: checks.every((c) => c.ok),
     checks,
-    ...(await wrapperAdvice(reading)),
     project: project.name,
   };
 }

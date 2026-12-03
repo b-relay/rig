@@ -440,6 +440,50 @@ test("a state read that never ends leaves the list out before rig stops waiting 
   expect(await listing).toBeUndefined();
 });
 
+test("doctor's wait for the list begins with the command, not once its Project is selected", async () => {
+  const budgets: number[] = [];
+  const w = await runtimeWorld({
+    name: "old-wrappers-deadline",
+    config: parseProjectConfig({
+      name: "demo",
+      services: { web: { command: "serve" } },
+      targets: { working: true },
+    }),
+    supervisor: () => startingSupervisor(),
+    startsAt: "2026-12-02T08:00:00.000Z",
+    readinessDeadlineMs: 300,
+    dependencies: () => ({
+      observationDeadline: {
+        schedule(budgetMs, expire) {
+          budgets.push(budgetMs);
+          return timerObservationDeadline.schedule(budgetMs, expire);
+        },
+      },
+    }),
+  });
+  try {
+    const runtime = w.open();
+    await runtime.command({ action: "init", repoPath: w.repo });
+    budgets.length = 0;
+    const read = w.store.read.bind(w.store);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    w.store.read = async () => {
+      await held;
+      return await read();
+    };
+    const reply = runtime.command({ action: "doctor", project: "demo" });
+    await Bun.sleep(20);
+    // No state was read yet, so no Project is selected.
+    expect(budgets).toHaveLength(1);
+    expect(budgets[0]!).toBeLessThan(DEFAULT_READ_DEADLINE_MS);
+    release();
+    expect(await reply).toMatchObject({ project: "demo", oldWrappers: [] });
+  } finally {
+    await rm(w.root, { recursive: true, force: true });
+  }
+});
+
 test("a wrapper read that never ends changes nothing status and doctor say of the Services' health", async () => {
   const w = await runtimeWorld({
     name: "old-wrappers",

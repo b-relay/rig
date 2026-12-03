@@ -4,6 +4,7 @@ import { rigCommand } from "../domain/rig-command";
 import type { TargetRecord } from "../domain/runtime";
 import { boundedObservations } from "./bounded-observations";
 import type { RuntimeDependencies } from "./contracts";
+import type { DoctorReport } from "./doctor";
 import type { OperationQueries } from "./operation-coordinator";
 import type { TargetReport } from "./status";
 
@@ -92,6 +93,17 @@ export async function withOldWrapperMarks(
   }));
 }
 
+/** The doctor report `doctor` makes, with the Host's old wrappers. Both begin now, so whatever time selecting a Project takes
+ * is time the list has too, and the list never takes rig's whole wait for the reply. */
+export async function withOldWrapperList(
+  deps: ListDeps,
+  doctor: () => Promise<DoctorReport>,
+): Promise<DoctorReport> {
+  const reading = oldWrappers(deps);
+  const report = await doctor();
+  const listed = await reading;
+  return listed ? { ...report, oldWrappers: listed } : report;
+}
 /** The running Services on the Host whose capture wrapper runs older code than this rigd's, by Project and Target. Job runs
  * use wrappers too, but end by themselves, so they are left out. So is a Target that an up, restart or deploy holds or waits
  * for, or whose restart rigd refuses now, with a deploy unresolved or a destruction unfinished: that goes first, and its own

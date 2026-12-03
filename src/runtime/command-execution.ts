@@ -9,7 +9,8 @@ import { rigCommand } from "../domain/rig-command";
 import type { TargetRecord } from "../domain/runtime";
 import { RigError } from "../domain/errors";
 import type { RuntimeDependencies } from "./contracts";
-import { doctor } from "./doctor";
+import { doctor, type DoctorReport } from "./doctor";
+import { withOldWrapperList } from "./old-wrappers";
 import {
   isReselect,
   type Admission,
@@ -183,13 +184,13 @@ export function createCommandRunner(capabilities: {
       if (command.action === "init") return await initProject(command, context);
       if (command.action === "forget")
         return await forgetCommand(command, context);
-      if (command.action === "doctor") {
-        const report = await hostOnlyDoctor(command, {
-          ...deps,
-          building: coordinator.building,
-        });
-        if (report) return report;
-      }
+      if (command.action === "doctor")
+        return await withOldWrapperList(
+          { ...deps, building: coordinator.building },
+          async () =>
+            (await hostOnlyDoctor(command, deps)) ??
+            ((await projectCommand(command, context)) as DoctorReport),
+        );
       if (command.action === "status") return await status(command);
       return await projectCommand(command, context);
     } catch (error) {
@@ -237,7 +238,6 @@ export function createCommandRunner(capabilities: {
       return await doctor(project, targets, {
         ...deps,
         inProgress: coordinator.inProgress,
-        building: coordinator.building,
       });
     if (command.action === "backups")
       return await projectBackups(command, project, targets, state, deps);

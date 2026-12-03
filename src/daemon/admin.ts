@@ -136,8 +136,9 @@ export class DaemonAdmin {
           withToolBunWarning(await this.performInstall(), this.options.bun),
         ),
     );
-    // Services kept running through an upgrade keep their wrappers, so the rigd that now serves is asked which are old.
-    return result.outcome === "installed"
+    // Services kept running through an upgrade keep their wrappers, so the rigd that now serves is asked which are old. One
+    // of another build was only adopted: it may not know, and no wrapper is older for it.
+    return result.outcome === "installed" && result.version === RIG_BUILD
       ? await this.withOldWrappers(result)
       : result;
   }

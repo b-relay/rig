@@ -66,7 +66,7 @@ export function withConfiguredComponents(
 
 /** Pure: a Target an Operation is stopping. A stop is a phase of an Operation, not something observation can see: the
  * Target is stopping, and so is each Service the Operation waits on, with when it is killed. Should two Operations wait on
- * one Service, the last one's kill time shows. */
+ * one Service, the last one's kill time shows. Advice to restart it says nothing then. */
 export function stoppingReport(
   report: TargetReport,
   stops: readonly ServiceStopView[],
@@ -74,7 +74,7 @@ export function stoppingReport(
   return {
     ...report,
     state: "stopping",
-    components: report.components.map((component) => {
+    components: report.components.map(({ oldWrapper: _, ...component }) => {
       const stop = stops.findLast((s) => s.service === component.name);
       return stop
         ? { ...component, state: "stopping", killAt: stop.killAt }

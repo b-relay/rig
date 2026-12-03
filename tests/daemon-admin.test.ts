@@ -627,7 +627,7 @@ async function daemonScript(root: string): Promise<string> {
   const hostModule = join(import.meta.dir, "../src/daemon/host.ts");
   await writeFile(
     script,
-    `import { runDaemonHost } from ${JSON.stringify(hostModule)}; await runDaemonHost({root:process.env.RIG_ROOT!,handle:async()=>({ready:true,ok:true,checks:[]}),shutdown:async()=>{},port:0});`,
+    `import { runDaemonHost } from ${JSON.stringify(hostModule)}; await runDaemonHost({root:process.env.RIG_ROOT!,handle:async()=>({ready:true,ok:true,checks:[],oldWrappers:[]}),shutdown:async()=>{},port:0});`,
   );
   return script;
 }
@@ -1186,6 +1186,61 @@ test("rigd install replaces a reachable daemon recorded by another build of the 
       reachable: true,
       version: RIG_BUILD,
     });
+  } finally {
+    await admin.uninstall().catch(() => {});
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20000);
+test("rigd install succeeds and warns when the rigd it started could not read which Services have an old capture wrapper", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rig-admin-unlisted-"));
+  const script = join(root, "child.ts");
+  const hostModule = join(import.meta.dir, "../src/daemon/host.ts");
+  await writeFile(
+    script,
+    `import { runDaemonHost } from ${JSON.stringify(hostModule)}; await runDaemonHost({root:process.env.RIG_ROOT!,handle:async()=>({ok:false,checks:[]}),shutdown:async()=>{},port:0});`,
+  );
+  const admin = new DaemonAdmin({
+    root,
+    command: [process.execPath, script],
+    mode: "process",
+    userHome: root,
+  });
+  try {
+    expect(await admin.install()).toMatchObject({
+      outcome: "installed",
+      warnings: expect.arrayContaining([
+        "Services with an old capture wrapper could not be listed: rigd could not read them. Run rig doctor to see them.",
+      ]),
+    });
+  } finally {
+    await admin.uninstall().catch(() => {});
+    await rm(root, { recursive: true, force: true });
+  }
+}, 20000);
+test("rigd install says nothing of old wrappers when it only adopts a rigd of another build", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rig-admin-adopted-"));
+  const script = join(root, "child.ts");
+  const module = (name: string) =>
+    JSON.stringify(join(import.meta.dir, "../src", name));
+  await writeFile(
+    script,
+    `import { mock } from "bun:test"; import * as version from ${module("domain/version.ts")}; mock.module(${module("domain/version.ts")}, () => ({...version, RIG_BUILD: "1.2.0+older"})); const { runDaemonHost } = await import(${module("daemon/host.ts")}); await runDaemonHost({root:process.env.RIG_ROOT!,handle:async()=>({ok:true,checks:[]}),shutdown:async()=>{},port:0});`,
+  );
+  const admin = new DaemonAdmin({
+    root,
+    command: [process.execPath, script],
+    mode: "process",
+    userHome: root,
+  });
+  try {
+    await admin.install();
+    await rm(join(root, "daemon", "install.json"));
+    const adopted = await admin.install();
+    expect(adopted).toMatchObject({
+      outcome: "installed",
+      version: "1.2.0+older",
+    });
+    expect(JSON.stringify(adopted)).not.toContain("old capture wrapper");
   } finally {
     await admin.uninstall().catch(() => {});
     await rm(root, { recursive: true, force: true });

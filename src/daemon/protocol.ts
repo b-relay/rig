@@ -919,7 +919,7 @@ export const doctorResultSchema = z
       .array(oldWrapperTargetSchema)
       .optional()
       .describe(
-        "The Targets on the Host, of every Project, with running Services whose capture wrapper runs older code than this rigd's. Advice: it never changes ok. Absent when runtime state could not be read, or from an older rigd.",
+        "The Targets on the Host, of every Project, with running Services whose capture wrapper runs older code than this rigd's. Advice: it never changes ok. Absent when runtime state could not be read, the list took too long, or from an older rigd.",
       ),
   })
   .passthrough();

@@ -22,6 +22,9 @@ const LEFT_OUT = [
   "domain/errors.ts",
   "providers/capture-revision.ts",
 ];
+/** Starts the wrapper and ends by its exit code. Its own text only: the rest of what it imports is the daemon's and the
+ * administration's. */
+const ENTRYPOINT = "rigd.ts";
 /** The files the wrapper runs, followed from its entrypoint through every import not left out, so a new one is in it. */
 async function wrapperFiles(): Promise<{ read: string[]; left: string[] }> {
   const read = new Set<string>();
@@ -39,13 +42,13 @@ async function wrapperFiles(): Promise<{ read: string[]; left: string[] }> {
   return { read: [...read].sort(), left: [...left].sort() };
 }
 const WRAPPER_DIGEST =
-  "0581cbee3f612c0dccd64b1faed136abcc47f5453de7b8c74dd32b7d979a7c0b";
+  "d25e5b7d58a3872a7d74aca9a653dabcbd56a16bc2a1806b861a76c9c5de0d26";
 
 test("a change to the capture wrapper's code decides whether running wrappers should be replaced", async () => {
   const { read, left } = await wrapperFiles();
   expect(left).toEqual(LEFT_OUT);
   const hash = createHash("sha256");
-  for (const file of read)
+  for (const file of [...read, ENTRYPOINT])
     hash.update(`${file}\n${await readFile(join(SRC, file), "utf8")}\n`);
   const digest = hash.digest("hex");
   if (digest !== WRAPPER_DIGEST)

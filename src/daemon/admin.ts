@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { privateDirectory } from "../providers/private-files";
 import { securePrivateRoot } from "./private-root";
 import { DaemonClient } from "./client";
+import { connectDaemon } from "./connection";
 import { daemonTokenPath, readDaemonAddress, readDaemonToken } from "./files";
 import { RigError } from "../domain/errors";
 import { RIG_BUILD } from "../domain/version";
@@ -136,8 +137,9 @@ export class DaemonAdmin {
           withToolBunWarning(await this.performInstall(), this.options.bun),
         ),
     );
-    // Services kept running through an upgrade keep their wrappers, so the rigd that now serves is asked which are old.
-    return result.outcome === "installed"
+    // Services kept running through an upgrade keep their wrappers, so the rigd that now serves is asked which are old. One
+    // of another build was only adopted: it may not know, and no wrapper is older for it.
+    return result.outcome === "installed" && result.version === RIG_BUILD
       ? await this.withOldWrappers(result)
       : result;
   }
@@ -175,25 +177,24 @@ export class DaemonAdmin {
    * is over, so a list that cannot be read is a warning. */
   private async withOldWrappers(result: DaemonStatus): Promise<DaemonStatus> {
     const { root } = this.options;
+    const unlisted = (why: string): DaemonStatus => ({
+      ...result,
+      warnings: [
+        ...(result.warnings ?? []),
+        `Services with an old capture wrapper could not be listed: ${why.replace(/\.$/, "")}. Run rig doctor to see them.`,
+      ],
+    });
     try {
-      const { port } = (await readDaemonAddress(root))!;
-      const client = new DaemonClient({
-        port,
-        token: await readDaemonToken(root),
-      });
+      const client = await connectDaemon(root);
       const { oldWrappers } = (await client.command({
         action: "doctor",
       })) as z.infer<typeof doctorResultSchema>;
-      return oldWrappers?.length ? { ...result, oldWrappers } : result;
+      if (!oldWrappers) return unlisted("rigd could not read them");
+      return oldWrappers.length ? { ...result, oldWrappers } : result;
     } catch (error) {
-      const why = error instanceof RigError ? error.message : String(error);
-      return {
-        ...result,
-        warnings: [
-          ...(result.warnings ?? []),
-          `Services with an old capture wrapper could not be listed: ${why.replace(/\.$/, "")}. Run rig doctor to see them.`,
-        ],
-      };
+      return unlisted(
+        error instanceof RigError ? error.message : String(error),
+      );
     }
   }
   /** The one owner of an administration's outcome: a failure is recorded by its code and rethrown, a result by its outcome,

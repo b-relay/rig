@@ -12,9 +12,14 @@ import { renderResult, renderStatus } from "../src/cli/output";
 import { generatedPreviewName } from "../src/domain/target-selector";
 import type { TargetRecord } from "../src/domain/runtime";
 import { timerObservationDeadline } from "../src/runtime/bounded-observations";
-import { oldWrappers, withOldWrapperMarks } from "../src/runtime/old-wrappers";
+import {
+  oldWrappers,
+  withOldWrapperList,
+  withOldWrapperMarks,
+} from "../src/runtime/old-wrappers";
 import { unresolvedRecoveryReport } from "../src/runtime/recorded-status";
 import { observeTargets, type ObservationEffects } from "../src/runtime/status";
+import { DEFAULT_READ_DEADLINE_MS } from "../src/daemon/client";
 import { controlledDeadline } from "./controlled-observation-deadline";
 
 /** A recorded Target of `project` with a Service per name, and a Tool that no wrapper runs. */
@@ -60,8 +65,10 @@ const observations = (
     artifact: async () => "installed",
     health: async () => ({ ready: true }),
   }) as Partial<ObservationEffects> as ObservationEffects;
+const idle = () => false;
 const read = (targets: TargetRecord[], effects = observations()) =>
   oldWrappers({
+    targetBusy: idle,
     store: { read: async () => ({ targets }) } as never,
     observations: effects,
     observationBudgetMs: 2000,
@@ -115,6 +122,7 @@ test("only a Service seen running is listed, of a Target rigd would restart, and
   ).toEqual([]);
   expect(
     await oldWrappers({
+      targetBusy: idle,
       store: {
         read: async () => {
           throw new Error("unreadable");
@@ -251,6 +259,7 @@ test("one stuck or failing wrapper read holds up neither the list nor the other 
   } as ObservationEffects;
   const listed = await Promise.race([
     oldWrappers({
+      targetBusy: idle,
       store: {
         read: async () => ({
           targets: [target("shop", "stable", ["stuck", "web", "fails"])],
@@ -269,6 +278,7 @@ test("a busy Host whose probes take longer than a wrapper read, but not the whol
   const slow = observations();
   expect(
     await oldWrappers({
+      targetBusy: idle,
       store: {
         read: async () => ({ targets: [target("shop", "stable", ["web"])] }),
       } as never,
@@ -291,6 +301,7 @@ test("a second look that never ends is given up well before rig stops waiting fo
   const started = performance.now();
   expect(
     await oldWrappers({
+      targetBusy: idle,
       store: {
         read: async () => ({ targets: [target("shop", "stable", ["web"])] }),
       } as never,
@@ -308,20 +319,25 @@ test("a second look that never ends is given up well before rig stops waiting fo
   expect(performance.now() - started).toBeLessThan(1800);
 });
 
-/** Lists a Target's one Service, acting in `during` while its wrapper is being read. */
+/** Lists a Target's one Service, acting in `during` while its wrapper is being read, or its process looked at again. */
 async function listedAfter(
   during: (world: {
     targets: TargetRecord[];
     process: { state: string; pid?: number; incarnation?: string };
     unreadable: boolean;
+    building: boolean;
   }) => void,
+  when: "wrapper read" | "second look" = "wrapper read",
 ) {
   const world = {
     targets: [target("shop", "stable", ["web"])],
     process: { state: "running", pid: 7, incarnation: "start-1" },
     unreadable: false,
+    building: false,
   };
+  let looks = 0;
   return await oldWrappers({
+    targetBusy: () => world.building,
     store: {
       read: async () => {
         if (world.unreadable) throw new Error("unreadable");
@@ -329,9 +345,13 @@ async function listedAfter(
       },
     } as never,
     observations: {
-      process: async () => ({ ...world.process }),
+      process: async () => {
+        const observed = { ...world.process };
+        if (++looks === 2 && when === "second look") during(world);
+        return observed;
+      },
       oldWrapper: async () => {
-        during(world);
+        if (when === "wrapper read") during(world);
         return true;
       },
     } as Partial<ObservationEffects> as ObservationEffects,
@@ -381,6 +401,178 @@ test("what changed while wrappers were read is left out of the list", async () =
       world.unreadable = true;
     }),
   ).toBeUndefined();
+});
+
+test("a deploy that begins as late as the second look, recorded or not yet, keeps its Target off the list", async () => {
+  expect(
+    await listedAfter((world) => {
+      world.building = true;
+    }, "second look"),
+  ).toEqual([]);
+  expect(
+    await listedAfter((world) => {
+      world.targets = [
+        target("shop", "stable", ["web"], { recovery: {} as never }),
+      ];
+    }, "second look"),
+  ).toEqual([]);
+});
+
+test("a deploy that begins after the list was read, while doctor still works, keeps its Target out of the report", async () => {
+  let deploying = false;
+  let finish!: () => void;
+  const checks = new Promise<void>((resolve) => (finish = resolve));
+  let reads = 0;
+  const reply = withOldWrapperList(
+    {
+      targetBusy: () => deploying,
+      store: {
+        read: async () => {
+          reads++;
+          return { targets: [target("shop", "stable", ["web"])] };
+        },
+      } as never,
+      observations: observations(),
+      observationBudgetMs: 2000,
+      observationDeadline: controlledDeadline(),
+    },
+    async () => {
+      await checks;
+      return { ok: true, checks: [] };
+    },
+  );
+  while (reads < 2) await Bun.sleep(1);
+  await Bun.sleep(5);
+  deploying = true;
+  finish();
+  expect(await reply).toEqual({ ok: true, checks: [], oldWrappers: [] });
+});
+
+test("a Target being stopped is not told to restart, in doctor or status", async () => {
+  expect(
+    await read([target("shop", "stable", ["web"], { desired: "stopped" })]),
+  ).toEqual([]);
+  const entered = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const w = await runtimeWorld({
+    name: "old-wrappers-down",
+    config: parseProjectConfig({
+      name: "demo",
+      services: { web: { command: "serve" } },
+      targets: { working: true },
+    }),
+    supervisor: () => {
+      const starting = startingSupervisor();
+      return {
+        ...starting,
+        oldWrapper: async () => true,
+        async stop(key, request) {
+          entered.resolve();
+          await finish.promise;
+          return await starting.stop(key, request);
+        },
+      };
+    },
+    startsAt: "2026-12-02T08:00:00.000Z",
+    readinessDeadlineMs: 300,
+  });
+  try {
+    const runtime = w.open();
+    const command = (action: "up" | "down" | "status") =>
+      runtime.command({ action, project: "demo", target: "working" });
+    const listed = async () =>
+      ((await runtime.command({ action: "doctor" })) as DoctorReport)
+        .oldWrappers;
+    const components = async () =>
+      (
+        (await command("status")) as {
+          targets: { components: ComponentReport[] }[];
+        }
+      ).targets[0]!.components.map((c) => [c.state, c.oldWrapper]);
+    await runtime.command({ action: "init", repoPath: w.repo });
+    await command("up");
+    expect(await listed()).toMatchObject([{ services: ["web"] }]);
+    expect(await components()).toEqual([["running", true]]);
+    const down = command("down");
+    await entered.promise;
+    expect(await listed()).toEqual([]);
+    expect(await components()).toEqual([["stopping", undefined]]);
+    finish.resolve();
+    await down;
+  } finally {
+    finish.resolve();
+    await rm(w.root, { recursive: true, force: true });
+  }
+});
+
+test("a state read that never ends leaves the list out before rig stops waiting for doctor's reply", async () => {
+  const deadlines: { budgetMs: number; expire: () => void }[] = [];
+  let reads = 0;
+  const listing = oldWrappers({
+    targetBusy: idle,
+    store: {
+      read: async () =>
+        ++reads === 1
+          ? { targets: [target("shop", "stable", ["web"])] }
+          : await never(),
+    } as never,
+    observations: observations(),
+    observationBudgetMs: 2000,
+    observationDeadline: {
+      schedule(budgetMs, expire) {
+        deadlines.push({ budgetMs, expire });
+        return () => {};
+      },
+    },
+  });
+  while (reads < 2) await Bun.sleep(1);
+  expect(deadlines[0]!.budgetMs).toBeLessThan(DEFAULT_READ_DEADLINE_MS);
+  deadlines[0]!.expire();
+  expect(await listing).toBeUndefined();
+});
+
+test("doctor's wait for the list begins with the command, not once its Project is selected", async () => {
+  const budgets: number[] = [];
+  const w = await runtimeWorld({
+    name: "old-wrappers-deadline",
+    config: parseProjectConfig({
+      name: "demo",
+      services: { web: { command: "serve" } },
+      targets: { working: true },
+    }),
+    supervisor: () => startingSupervisor(),
+    startsAt: "2026-12-02T08:00:00.000Z",
+    readinessDeadlineMs: 300,
+    dependencies: () => ({
+      observationDeadline: {
+        schedule(budgetMs, expire) {
+          budgets.push(budgetMs);
+          return timerObservationDeadline.schedule(budgetMs, expire);
+        },
+      },
+    }),
+  });
+  try {
+    const runtime = w.open();
+    await runtime.command({ action: "init", repoPath: w.repo });
+    budgets.length = 0;
+    const read = w.store.read.bind(w.store);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    w.store.read = async () => {
+      await held;
+      return await read();
+    };
+    const reply = runtime.command({ action: "doctor", project: "demo" });
+    await Bun.sleep(20);
+    // No state was read yet, so no Project is selected.
+    expect(budgets).toHaveLength(1);
+    expect(budgets[0]!).toBeLessThan(DEFAULT_READ_DEADLINE_MS);
+    release();
+    expect(await reply).toMatchObject({ project: "demo", oldWrappers: [] });
+  } finally {
+    await rm(w.root, { recursive: true, force: true });
+  }
 });
 
 test("a wrapper read that never ends changes nothing status and doctor say of the Services' health", async () => {
